@@ -79,6 +79,18 @@ function isErrorLike(value: unknown): value is ErrorLike {
   return typeof (value as ErrorLike | null)?.stack === "string";
 }
 
+function messageOf(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    try {
+      return Object.prototype.toString.call(value);
+    } catch {
+      return "[object Unknown]";
+    }
+  }
+}
+
 export class CxLogger {
   private provider?: LoggerProvider;
   private warnedNotInitialized = false;
@@ -100,7 +112,7 @@ export class CxLogger {
 
   captureException(err: unknown, attributes?: Attributes): void {
     if (!this.provider) return this.warnNotInitialized();
-    const exception = isErrorLike(err) ? err : new Error(String(err));
+    const exception = isErrorLike(err) ? err : this.wrapAtCaller(err);
     this.provider.getLogger(SCOPE_NAME).emit({
       severityNumber: SEVERITY_NUMBER_ERROR,
       severityText: SEVERITY_TEXT_ERROR,
@@ -119,6 +131,12 @@ export class CxLogger {
     if (!this.provider) return this.warnNotInitialized();
     process.off("beforeExit", this.shutdownOnExit);
     await this.provider.shutdown();
+  }
+
+  private wrapAtCaller(value: unknown): Error {
+    const error = new Error(messageOf(value));
+    Error.captureStackTrace?.(error, this.captureException);
+    return error;
   }
 
   private warnNotInitialized(): void {

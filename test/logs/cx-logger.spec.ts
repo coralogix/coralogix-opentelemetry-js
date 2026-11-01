@@ -161,6 +161,14 @@ class NamedDeadlockError extends Error {
     }
 }
 
+function unstringifiable(): object {
+    return {
+        toString(): string {
+            throw new Error("toString failed");
+        },
+    };
+}
+
 function errorWithCode(message: string, code: string): Error {
     return Object.assign(new Error(message), {code});
 }
@@ -403,6 +411,8 @@ export default describe("cxLogger", () => {
             {name: "a number", value: 42, message: "42"},
             {name: "an empty object", value: {}, message: "[object Object]"},
             {name: "null", value: null, message: "null"},
+            {name: "a null-prototype object", value: Object.create(null), message: "[object Object]"},
+            {name: "an object whose toString throws", value: unstringifiable(), message: "[object Object]"},
         ];
         for (const {name, value, message} of wrappedCases) {
             it(`wraps ${name} in an Error with a call-site stack and no extra attributes`, async () => {
@@ -416,6 +426,21 @@ export default describe("cxLogger", () => {
                 assert.deepEqual(Object.keys(record.attributes).sort(), EXCEPTION_KEYS);
             });
         }
+
+        it("starts a wrapped value's stack at the caller", async () => {
+            const receiver = await newReceiver();
+            const logger = newLogger();
+            logger.init({endpoint: receiver.url, captureSource: false});
+            (function reportDeclinedPayment() {
+                logger.captureException("payment declined");
+            })();
+            await logger.flush();
+
+            const stack = String(receiver.only().attributes["exception.stacktrace"]);
+            const frames = stack.split("\n").filter((line) => line.trimStart().startsWith("at "));
+            assert.match(frames[0] ?? "", /^\s+at reportDeclinedPayment \(.*cx-logger\.spec\.ts:/, stack);
+            assert.ok(!stack.includes("CxLogger."), stack);
+        });
 
         it("lets user attributes override exception.type", async () => {
             const record = await capture(new Error("row lock"), {}, {
