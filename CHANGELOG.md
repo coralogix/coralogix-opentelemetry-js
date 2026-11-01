@@ -4,11 +4,21 @@
 
 ### Added
 
-- `ContextLinesProcessor`: a `LogRecordProcessor` that reads `exception.stacktrace` on a log
-  record and sets `cx.exception.context_lines`, a JSON string with the surrounding source lines
-  of each in-app frame. It maps compiled frames through source maps, skips `node_modules` and
-  minified files, and never throws. Needs the peer dependency
-  `@opentelemetry/sdk-logs` (`>=0.203.0 <0.300.0`, optional).
+- `cxLogger` (and the `CxLogger` class): captures exceptions as OpenTelemetry log records for
+  Coralogix Error Tracking. `init({ endpoint?, captureSource? })` once, then
+  `captureException(err, attributes?)`; `flush()` and `shutdown()` export pending records,
+  which are also exported on `beforeExit`. Records have severity `ERROR`, the scope `cx-logger`,
+  semconv `exception.*` attributes, the detected resource and the active trace context, and
+  are exported over OTLP http/protobuf to `CX_LOGGER_ENDPOINT` (default
+  `http://localhost:4320/v1/errors`). Values without a stack are wrapped in an `Error`. With
+  `captureSource` on (the default; `CX_LOGGER_CAPTURE_SOURCE=false` turns it off) each record
+  carries `cx.exception.context_lines`, the source lines around each in-app frame.
+
+### Changed
+
+- `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-proto` (both `~0.223.0`) and
+  `@opentelemetry/resources` (`~2.12.0`) are now dependencies. `@opentelemetry/sdk-logs` is no
+  longer a peer dependency.
 
 ## [0.5.1] - 2026-11-02
 

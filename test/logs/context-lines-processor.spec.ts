@@ -1,8 +1,8 @@
 import {describe, it} from "node:test";
 import assert from "node:assert/strict";
 import {InMemoryLogRecordExporter, LoggerProvider, SimpleLogRecordProcessor} from "@opentelemetry/sdk-logs";
-import {ATTR_EXCEPTION_CONTEXT_LINES, ContextLinesProcessor} from "../../src/logs";
-import type {FrameContext} from "../../src/logs";
+import {ATTR_EXCEPTION_CONTEXT_LINES, ContextLinesProcessor} from "../../src/logs/context-lines-processor";
+import type {FrameContext} from "../../src/logs/context-lines-processor";
 
 const ATTR_EXCEPTION_STACKTRACE = "exception.stacktrace";
 const LINES_OF_CONTEXT = 3;
@@ -25,7 +25,7 @@ function emitAndExport(attributes: Record<string, string>) {
     const provider = new LoggerProvider({
         processors: [
             new ContextLinesProcessor({linesOfContext: LINES_OF_CONTEXT}),
-            new SimpleLogRecordProcessor(exporter),
+            new SimpleLogRecordProcessor({exporter}),
         ],
     });
     provider.getLogger("test").emit({body: "boom", attributes});

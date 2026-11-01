@@ -29,7 +29,8 @@ This package relies on your application's existing OpenTelemetry setup. The foll
 | --- | --- |
 | `@opentelemetry/api` | `^1.7.0` |
 | `@opentelemetry/sdk-trace-base` | `^2.8.0` |
-| `@opentelemetry/sdk-logs` (optional, only for `ContextLinesProcessor`) | `>=0.203.0 <0.300.0` |
+
+`cxLogger` brings its own pinned `@opentelemetry/sdk-logs` and OTLP log exporter, so your application's OpenTelemetry logs version does not affect it.
 
 The examples below also use `@opentelemetry/resources` and `@opentelemetry/semantic-conventions`, which are part of a typical OpenTelemetry Node setup.
 
@@ -119,31 +120,88 @@ Constructor options win over environment variables. Invalid env values fall back
 | `shutdownIdleWaitMillis` | `number` | `30000` | — | How long shutdown waits for in-flight spans. |
 | `meterProvider` | `MeterProvider` | global | — | MeterProvider for the self-duration histogram. |
 
-## Source context lines for error logs
+## Capturing exceptions with cxLogger
 
-`ContextLinesProcessor` is an OpenTelemetry `LogRecordProcessor`. For every log record that carries a Node.js `exception.stacktrace`, it reads the source files of the in-app frames and sets `cx.exception.context_lines`: a JSON string with the lines around each frame (`pre_context`, `context_line`, `post_context`). It never throws and never modifies the stacktrace.
-
-It must be registered **before** the processor that exports, in a `LoggerProvider` that receives your error logs. A full batch exports inside its own `onEmit`, and records become read-only once the last `onEmit` returns.
+`cxLogger` sends caught exceptions to Coralogix Error Tracking. Call `init` once at startup, next to your tracing setup, then call `captureException` wherever you handle an error:
 
 ```js
-import { LoggerProvider, BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
-import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
-import { ContextLinesProcessor } from "@coralogix/opentelemetry";
+import { cxLogger } from "@coralogix/opentelemetry";
 
-const errorLoggerProvider = new LoggerProvider({
-    processors: [
-        new ContextLinesProcessor({ linesOfContext: 7 }),
-        new BatchLogRecordProcessor(new OTLPLogExporter({ url: "<your-endpoint>" })),
-    ],
-});
+cxLogger.init();
 
-errorLoggerProvider.getLogger("errors").emit({
-    body: err.message,
-    attributes: { "exception.stacktrace": err.stack },
-});
+try {
+    await chargeOrder(order);
+} catch (err) {
+    cxLogger.captureException(err, { "order.id": order.id });
+}
 ```
 
-Each element of the attribute is one frame:
+Each call produces one OpenTelemetry log record:
+
+- severity `ERROR`, body = the error message, instrumentation scope `cx-logger`;
+- `exception.type`, `exception.message` and `exception.stacktrace`;
+- `cx.exception.context_lines` with the source lines around each in-app frame (see below);
+- your attributes, if you pass any;
+- the trace and span ids of the active span;
+- the resource detected from the standard OpenTelemetry environment variables (`OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`) plus host and process attributes.
+
+Records are batched and exported over OTLP http/protobuf by `cxLogger`'s own `LoggerProvider`. Nothing is registered on your application's global logger provider.
+
+`captureException` accepts the `unknown` value from `catch (e)`. A value with a string `stack` (an `Error`, an error from another realm, an error-like object) is used as is. Any other value (`"payment declined"`, `42`, `{}`, `null`) is wrapped as `new Error(String(value))`, so it gets a stack trace from the call site. An object therefore gets the message `[object Object]`.
+
+`flush()` exports pending records, and `shutdown()` flushes and stops the logger. Both return promises; await `flush()` before you exit the process yourself, for example after a fatal error. Pending records are also exported on `beforeExit`. `cxLogger` installs no `uncaughtException` or `unhandledRejection` handlers.
+
+Calls made before `init` do nothing and print one warning. A second `init` prints a warning and is ignored. If `service.name` resolves to `unknown_service...`, `init` prints a warning: set `OTEL_SERVICE_NAME` so errors are grouped under your service.
+
+### Options
+
+A value passed in code wins over the environment variable, so operators cannot override it. The default applies when neither is set.
+
+| Option | Type | Default | Env var | Meaning |
+| --- | --- | --- | --- | --- |
+| `endpoint` | `string` | `http://localhost:4320/v1/errors` | `CX_LOGGER_ENDPOINT` | OTLP http/protobuf URL for the error records. Used as is: no path is appended. |
+| `captureSource` | `boolean` | `true` | `CX_LOGGER_CAPTURE_SOURCE` (`true` or `false`) | Attach `cx.exception.context_lines`. |
+
+In Kubernetes, point each pod at the collector agent on its node:
+
+```yaml
+env:
+  - name: NODE_IP
+    valueFrom:
+      fieldRef:
+        fieldPath: status.hostIP
+  - name: CX_LOGGER_ENDPOINT
+    value: http://$(NODE_IP):4320/v1/errors
+```
+
+> **Note:** with `captureSource` on, lines of your source code leave the process as part of each error record. Set `CX_LOGGER_CAPTURE_SOURCE=false` (or `captureSource: false`) if that is not acceptable.
+
+### exception.type for custom errors
+
+`exception.type` is the error's `code` if it is truthy, otherwise its `name`. This follows the OpenTelemetry JS logs SDK and is deliberate. Two consequences:
+
+- A subclass that does not set `name` inherits `"Error"`. `class DeadlockError extends Error {}` arrives as `exception.type = "Error"`. Set `name` in your custom error classes:
+
+  ```js
+  class DeadlockError extends Error {
+      constructor(message) {
+          super(message);
+          this.name = "DeadlockError";
+      }
+  }
+  ```
+
+  `cxLogger` does not fall back to `constructor.name`, because minifiers rename classes and the type would change with every build.
+
+- A truthy `code` wins over `name`. A database driver error with `code = "40P01"` arrives as `exception.type = "40P01"`, whatever its class. To set the type for one call, pass it as an attribute; your attributes win over the mapping:
+
+  ```js
+  cxLogger.captureException(err, { "exception.type": "DeadlockError" });
+  ```
+
+### Source context lines
+
+`cx.exception.context_lines` is a JSON string with one element per in-app frame of `exception.stacktrace`:
 
 ```json
 {
@@ -161,13 +219,13 @@ Each element of the attribute is one frame:
 
 When the frame was mapped through a source map, `filename`, `lineno` and `colno` point at the original source and `generated` holds the position in the executed file.
 
-### Requirements and limits
+#### Requirements and limits
 
 - The process must be able to read the source files named in the stacktrace, or a source map with `sourcesContent`, from disk at runtime. Containers that ship only compiled output without sources or maps get no context.
 - Frames under `node_modules`, `node:` internals and non-absolute paths are skipped.
 - Minified files (line number over 10,000 or column over 1,000) are skipped.
 - With `--enable-source-maps` the runtime already reports original positions and they are used as is. Without it, compiled JavaScript frames are mapped through the file's `sourceMappingURL` (external or inline map). Frames in `.ts` files, such as under `tsx`, are used as is.
-- The processor is Node.js only. Output is bounded: 50 frames, 7 lines of context, 150 characters per line, 32 KiB for the attribute, files over 1 MiB ignored. All are constructor options (`maxFrames`, `linesOfContext`, `maxLineLength`, `maxAttributeBytes`, `maxFileBytes`, `cacheSize`).
+- Source capture is Node.js only. Output is bounded: 50 frames, 7 lines of context, 150 characters per line, 32 KiB for the attribute, files over 1 MiB ignored. Reading a source file never makes `captureException` throw.
 
 ## Transactions with Express
 
