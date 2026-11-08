@@ -94,6 +94,7 @@ function messageOf(value: unknown): string {
 export class CxLogger {
   private provider?: LoggerProvider;
   private warnedNotInitialized = false;
+  private warnedCaptureFailed = false;
   private readonly shutdownOnExit = (): void => {
     void this.shutdown();
   };
@@ -112,14 +113,18 @@ export class CxLogger {
 
   captureException(err: unknown, attributes?: Attributes): void {
     if (!this.provider) return this.warnNotInitialized();
-    const exception = isErrorLike(err) ? err : this.wrapAtCaller(err);
-    this.provider.getLogger(SCOPE_NAME).emit({
-      severityNumber: SEVERITY_NUMBER_ERROR,
-      severityText: SEVERITY_TEXT_ERROR,
-      body: typeof exception.message === "string" ? exception.message : undefined,
-      attributes,
-      exception,
-    });
+    try {
+      const exception = isErrorLike(err) ? err : this.wrapAtCaller(err);
+      this.provider.getLogger(SCOPE_NAME).emit({
+        severityNumber: SEVERITY_NUMBER_ERROR,
+        severityText: SEVERITY_TEXT_ERROR,
+        body: typeof exception.message === "string" ? exception.message : undefined,
+        attributes,
+        exception,
+      });
+    } catch (error) {
+      this.warnCaptureFailed(error);
+    }
   }
 
   async flush(): Promise<void> {
@@ -137,6 +142,12 @@ export class CxLogger {
     const error = new Error(messageOf(value));
     Error.captureStackTrace?.(error, this.captureException);
     return error;
+  }
+
+  private warnCaptureFailed(error: unknown): void {
+    if (this.warnedCaptureFailed) return;
+    this.warnedCaptureFailed = true;
+    warn(`failed to capture an exception: ${messageOf(error)}`);
   }
 
   private warnNotInitialized(): void {

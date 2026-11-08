@@ -351,6 +351,23 @@ export default describe("cxLogger", () => {
             assert.match(warnings()[0] ?? "", /^cxLogger: /);
         });
 
+        it("never throws while capturing and warns once", async () => {
+            const receiver = await newReceiver();
+            const logger = newLogger();
+            logger.init({endpoint: receiver.url});
+            const brokenMessage = new Error("x");
+            Object.defineProperty(brokenMessage, "message", {get() { throw new Error("getter boom"); }});
+            const hostileProxy = new Proxy({}, {get() { throw new Error("proxy boom"); }});
+
+            assert.doesNotThrow(() => logger.captureException(brokenMessage));
+            assert.doesNotThrow(() => logger.captureException(hostileProxy));
+            await logger.flush();
+
+            assert.equal(receiver.records.length, 0);
+            assert.equal(warnings().length, 1);
+            assert.match(warnings()[0] ?? "", /^cxLogger: failed to capture an exception/);
+        });
+
         it("ignores a second init and warns", async () => {
             const first = await newReceiver();
             const second = await newReceiver();
