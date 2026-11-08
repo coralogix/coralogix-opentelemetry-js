@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `cxLogger` (and the `CxLogger` class): captures exceptions as OpenTelemetry log records for
+  Coralogix Error Tracking. `init({ endpoint?, captureSource? })` once, then
+  `captureException(err, attributes?)`; `flush()` and `shutdown()` export pending records,
+  which are also exported on `beforeExit`. Records have severity `ERROR`, the scope `cx-logger`,
+  semconv `exception.*` attributes, the detected resource and the active trace context, and
+  are exported over OTLP http/protobuf to `CX_LOGGER_ENDPOINT` (default
+  `http://localhost:4320/v1/errors`). Values without a stack are wrapped in an `Error`. With
+  `captureSource` on (the default; `CX_LOGGER_CAPTURE_SOURCE=false` turns it off) each record
+  carries `cx.exception.context_lines`, the source lines around each in-app frame.
+
+### Changed
+
+- `@opentelemetry/sdk-logs`, `@opentelemetry/exporter-logs-otlp-proto` (both `~0.223.0`) and
+  `@opentelemetry/resources` (`~2.12.0`) are now dependencies. `@opentelemetry/sdk-logs` is no
+  longer a peer dependency.
+
 ## [0.5.1] - 2026-11-02
 
 ### Fixed

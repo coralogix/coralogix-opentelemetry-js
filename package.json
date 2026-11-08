@@ -21,6 +21,9 @@
     "build": "tsup src/index.ts --format cjs,esm --clean --sourcemap --dts"
   },
   "dependencies": {
+    "@opentelemetry/exporter-logs-otlp-proto": "~0.223.0",
+    "@opentelemetry/resources": "~2.12.0",
+    "@opentelemetry/sdk-logs": "~0.223.0",
     "@opentelemetry/semantic-conventions": "^1.25.1"
   },
   "peerDependencies": {
@@ -47,6 +50,7 @@
     "express4": "npm:express@^4.22.2",
     "husky": "^8.0.3",
     "lodash": "^4.17.21",
+    "protobufjs": "^7.6.5",
     "tsup": "^7.2.0",
     "tsx": "^4.16.2",
     "typescript": "^5.2.2"
